@@ -11,6 +11,11 @@ import { promisify } from "util";
 import fs from "fs/promises";
 import { uploadToSupabase } from "../utils/supabaseStorage.js";
 import { fixOfferSequence } from "../utils/fixSequence.js";
+import {
+  getCategoryDiscountMap,
+  getRatingMap,
+  getRatingStats,
+} from "../utils/productStats.js";
 
 // 1. Multer Memory Storage Configuration
 const multerStorage = multer.memoryStorage();
@@ -171,106 +176,68 @@ const calculateDiscountedPrice = (
 };
 
 // 4. Product CRUD Operations
+// Fields shoppers and admins may filter and sort product lists by
+const PRODUCT_FILTER_FIELDS = [
+  "id",
+  "name",
+  "price",
+  "category",
+  "section",
+  "stock",
+  "discountPercent",
+  "sizeEnabled",
+  "createdAt",
+];
+
+const publicVisibility = { stock: { gt: 0 }, isArchived: false };
+
+// A size-enabled product only shows to shoppers if at least one size is in stock
+const hasStockToShow = (doc: any) => {
+  if (doc.sizeEnabled && doc.sizes && doc.sizes.length > 0) {
+    return doc.sizes.some((s: any) => s.stock > 0);
+  }
+  return doc.stock > 0;
+};
+
 export const getAllProducts = catchAsync(
   async (req: Request, res: Response, next: NextFunction) => {
-    const features = new APIFeatures(req.query)
+    const features = new APIFeatures(req.query, PRODUCT_FILTER_FIELDS)
       .filter()
       .sort()
-      .limitFields()
       .paginate();
 
     // Check if user is admin (optional check for public route)
     const user = await getOptionalUser(req);
     const isAdmin = user?.role?.toLowerCase() === "admin";
 
-    // Build the where clause - filter out products with stock <= 0 from public views
-    // Admins can see all products including out-of-stock ones
-    // Also filter out archived products unless includeArchived is true (admin only)
+    // Shoppers never see out-of-stock or archived products.
+    // Admins see everything except archived, unless they ask for archived too.
     const includeArchived = isAdmin && req.query.includeArchived === "true";
     const whereClause = isAdmin
       ? { ...features.prismaQuery.where, ...(includeArchived ? {} : { isArchived: false }) }
-      : { ...features.prismaQuery.where, stock: { gt: 0 }, isArchived: false };
+      : { ...features.prismaQuery.where, ...publicVisibility };
 
-    // Fetch all categories with discounts once (for efficient discount calculation)
-    const categoriesWithDiscounts = await prisma.category.findMany({
-      where: {
-        discountPercent: { gt: 0 },
-      },
-      select: {
-        name: true,
-        discountPercent: true,
-      },
-    });
+    // Products and category discounts are independent, so fetch them together
+    const [docs, categoryDiscountMap] = await Promise.all([
+      prisma.product.findMany({
+        ...features.prismaQuery,
+        where: whereClause,
+        include: {
+          media: { orderBy: { order: "asc" } },
+          sizes: { orderBy: { size: "asc" } },
+        },
+      }),
+      getCategoryDiscountMap(),
+    ]);
 
-    const categoryDiscountMap = new Map(
-      categoriesWithDiscounts.map((cat) => [cat.name, cat.discountPercent || 0])
-    );
+    const visibleDocs = isAdmin ? docs : docs.filter(hasStockToShow);
+    const ratingMap = await getRatingMap(visibleDocs.map((d) => d.id));
 
-    // Enrich with review stats
-    const includeOptions: any = {
-      _count: {
-        select: { reviews: true },
-      },
-      reviews: {
-        select: { rating: true },
-      },
-      media: {
-        orderBy: { order: 'asc' },
-      },
-    };
-    
-    // Conditionally include sizes - will be added after migration
-    // For now, check if we can safely include it
-    const hasSizesTable = await prisma.$queryRaw`
-      SELECT EXISTS (
-        SELECT FROM information_schema.tables 
-        WHERE table_schema = 'public' 
-        AND table_name = 'ProductSize'
-      );
-    `.then((result: any) => result[0]?.exists).catch(() => false);
-
-    if (hasSizesTable) {
-      includeOptions.sizes = {
-        orderBy: { size: 'asc' },
-      };
-    }
-
-    const docs = await prisma.product.findMany({
-      ...features.prismaQuery,
-      where: whereClause,
-      include: includeOptions,
-    });
-
-    // Filter out size-enabled products where all sizes are out of stock (for non-admin users)
-    const filteredDocs = !isAdmin
-      ? docs.filter((doc: any) => {
-          // For size-enabled products, check if any size has stock > 0
-          if (doc.sizeEnabled && doc.sizes && doc.sizes.length > 0) {
-            return doc.sizes.some((s: any) => s.stock > 0);
-          }
-          // For non-size-enabled products, stock filtering is already done in whereClause
-          return true;
-        })
-      : docs;
-
-    const enrichedDocs = filteredDocs.map((doc: any) => {
-      const reviewCount = doc._count.reviews;
-      const totalRating = doc.reviews.reduce(
-        (acc: number, rev: any) => acc + rev.rating,
-        0
-      );
-      const averageRating =
-        reviewCount > 0 ? Number((totalRating / reviewCount).toFixed(1)) : 0;
-
-      // Calculate discounted price using the category discount map
+    const enrichedDocs = visibleDocs.map((doc: any) => {
       const priceInfo = calculateDiscountedPrice(doc, categoryDiscountMap);
-
-      // Remove the reviews array from final output if not requested
-      const { reviews, _count, ...rest } = doc as any;
       return {
-        ...rest,
-        reviewCount,
-        averageRating,
+        ...doc,
+        ...getRatingStats(ratingMap, doc.id),
         originalPrice: priceInfo.originalPrice,
         discountedPrice: priceInfo.discountedPrice,
         discountPercent: priceInfo.discountPercent,
@@ -290,69 +257,49 @@ export const getAllProducts = catchAsync(
 
 export const getProduct = catchAsync(
   async (req: Request, res: Response, next: NextFunction) => {
-    const id = parseInt(req.params.id);
-    const includeOptions: any = {
-      reviews: {
-        include: {
-          user: {
-            select: { name: true },
-          },
-        },
-      },
-      _count: {
-        select: { reviews: true },
-      },
-      media: {
-        orderBy: { order: 'asc' },
-      },
-    };
-    
-    // Conditionally include sizes - will be added after migration
-    const hasSizesTable = await prisma.$queryRaw`
-      SELECT EXISTS (
-        SELECT FROM information_schema.tables 
-        WHERE table_schema = 'public' 
-        AND table_name = 'ProductSize'
-      );
-    `.then((result: any) => result[0]?.exists).catch(() => false);
-
-    if (hasSizesTable) {
-      includeOptions.sizes = {
-        orderBy: { size: 'asc' },
-      };
+    const id = parseInt(req.params.id as string, 10);
+    if (Number.isNaN(id)) {
+      return next(new AppError("No product found with this ID", 404));
     }
 
-    const doc = await prisma.product.findUnique({
-      where: { id },
-      include: includeOptions,
-    });
+    const [doc, user] = await Promise.all([
+      prisma.product.findUnique({
+        where: { id },
+        include: {
+          // Rejected reviews stay hidden from the product page
+          reviews: {
+            where: { isApproved: true },
+            include: { user: { select: { name: true } } },
+            orderBy: { createdAt: "desc" },
+          },
+          media: { orderBy: { order: "asc" } },
+          sizes: { orderBy: { size: "asc" } },
+        },
+      }),
+      getOptionalUser(req),
+    ]);
 
     if (!doc) {
       return next(new AppError("No product found with this ID", 404));
     }
 
-    // Check if user is admin (optional check for public route)
-    const user = await getOptionalUser(req);
     const isAdmin = user?.role?.toLowerCase() === "admin";
 
-    // Hide out-of-stock products from public views (admins can see them)
-    // For size-enabled products, check if all sizes are out of stock
-    if (doc.sizeEnabled && doc.sizes && doc.sizes.length > 0) {
-      const hasAvailableSize = doc.sizes.some((s: any) => s.stock > 0);
-      if (!hasAvailableSize && !isAdmin) {
-        return next(new AppError("No product found with this ID", 404));
-      }
-    } else if (doc.stock <= 0 && !isAdmin) {
+    // Hide archived and out-of-stock products from shoppers (admins can see them)
+    if (!isAdmin && (doc.isArchived || !hasStockToShow(doc))) {
       return next(new AppError("No product found with this ID", 404));
     }
 
-    const reviewCount = (doc as any)._count.reviews;
-    const totalRating = (doc as any).reviews.reduce(
-      (acc: number, rev: any) => acc + rev.rating,
-      0
-    );
+    const reviewCount = doc.reviews.length;
     const averageRating =
-      reviewCount > 0 ? Number((totalRating / reviewCount).toFixed(1)) : 0;
+      reviewCount > 0
+        ? Number(
+            (
+              doc.reviews.reduce((acc: number, rev: any) => acc + rev.rating, 0) /
+              reviewCount
+            ).toFixed(1)
+          )
+        : 0;
 
     // Fetch category discount if needed
     const category = await prisma.category.findUnique({
@@ -365,7 +312,6 @@ export const getProduct = catchAsync(
       categoryDiscountMap.set(doc.category, category.discountPercent);
     }
 
-    // Calculate discounted price
     const priceInfo = calculateDiscountedPrice(doc, categoryDiscountMap);
 
     res.status(200).json({
@@ -373,6 +319,7 @@ export const getProduct = catchAsync(
       data: {
         data: {
           ...doc,
+          _count: { reviews: reviewCount },
           reviewCount,
           averageRating,
           originalPrice: priceInfo.originalPrice,
@@ -856,71 +803,90 @@ export const getCategories = catchAsync(
 
 export const getBestSellers = catchAsync(
   async (req: Request, res: Response, next: NextFunction) => {
-    // Logic: salesCount (from OrderItem) * 2 + reviewCount * 5 + avgRating * 3
-    // Only products with rating > 4 and at least one review with comment
-    // Check if user is admin (optional check for public route)
+    // Score: units sold * 2 + reviews with a comment * 5 + average rating * 3.
+    // Only products rated above 4 with at least one commented review qualify.
+    // Totals are computed in the database instead of loading every order line
+    // and review, which got slower with every sale.
     const user = await getOptionalUser(req);
     const isAdmin = user?.role?.toLowerCase() === "admin";
 
-    // Filter out products with stock <= 0 from public views
-    // Admins can see all products including out-of-stock ones
-    const products = await prisma.product.findMany({
-      where: isAdmin ? {} : { stock: { gt: 0 } },
-      include: {
-        _count: {
-          select: {
-            reviews: true,
-            orderItems: true,
-          },
-        },
-        reviews: {
-          select: { rating: true, text: true },
-        },
-        orderItems: {
-          select: { quantity: true },
-        },
-      },
-    });
+    const [salesGroups, reviewGroups] = await Promise.all([
+      prisma.orderItem.groupBy({
+        by: ["productId"],
+        _sum: { quantity: true },
+      }),
+      prisma.review.groupBy({
+        by: ["productId"],
+        where: { isApproved: true, NOT: { text: "" } },
+        _count: { _all: true },
+        _avg: { rating: true },
+      }),
+    ]);
 
-    const scoredProducts = products
-      .map((p: any) => {
-        const sCount = p.orderItems.reduce(
-          (acc: number, item: any) => acc + item.quantity,
-          0
-        );
+    const salesMap = new Map(
+      salesGroups.map((g) => [g.productId, g._sum.quantity ?? 0])
+    );
 
-        // Only count reviews that have comments (text)
-        const reviewsWithComments = p.reviews.filter(
-          (rev: any) => rev.text && rev.text.trim().length > 0
-        );
-        const rCount = reviewsWithComments.length;
-
-        // Calculate average rating only from reviews with comments
-        const totalRating = reviewsWithComments.reduce(
-          (acc: number, rev: any) => acc + rev.rating,
-          0
-        );
-        const avgRating = rCount > 0 ? totalRating / rCount : 0;
-
-        const popularityScore = sCount * 2 + rCount * 5 + avgRating * 3;
-
+    const candidates = reviewGroups
+      .map((g) => {
+        const reviewCount = g._count._all;
+        const avgRating = g._avg.rating ?? 0;
+        const salesCount = salesMap.get(g.productId) ?? 0;
         return {
-          ...p,
-          salesCount: sCount,
-          reviewCount: rCount,
+          productId: g.productId,
+          salesCount,
+          reviewCount,
           averageRating: Number(avgRating.toFixed(1)),
-          popularityScore,
+          popularityScore: salesCount * 2 + reviewCount * 5 + avgRating * 3,
         };
       })
-      // Filter: only products with rating > 4 and at least one review with comment
-      .filter((p: any) => p.averageRating > 4 && p.reviewCount > 0);
+      .filter((p) => p.averageRating > 4 && p.reviewCount > 0)
+      .sort((a, b) => b.popularityScore - a.popularityScore || a.productId - b.productId);
 
-    scoredProducts.sort((a, b) => b.popularityScore - a.popularityScore);
+    if (candidates.length === 0) {
+      return res.status(200).json({ status: "success", data: { data: [] } });
+    }
+
+    const [products, categoryDiscountMap] = await Promise.all([
+      prisma.product.findMany({
+        where: {
+          id: { in: candidates.map((c) => c.productId) },
+          ...(isAdmin ? {} : publicVisibility),
+        },
+        include: {
+          media: { orderBy: { order: "asc" } },
+          sizes: { orderBy: { size: "asc" } },
+        },
+      }),
+      getCategoryDiscountMap(),
+    ]);
+
+    const productMap = new Map(products.map((p) => [p.id, p]));
+
+    const bestSellers = candidates
+      .map((c) => {
+        const product: any = productMap.get(c.productId);
+        if (!product || (!isAdmin && !hasStockToShow(product))) return null;
+        const priceInfo = calculateDiscountedPrice(product, categoryDiscountMap);
+        return {
+          ...product,
+          salesCount: c.salesCount,
+          reviewCount: c.reviewCount,
+          averageRating: c.averageRating,
+          popularityScore: c.popularityScore,
+          originalPrice: priceInfo.originalPrice,
+          discountedPrice: priceInfo.discountedPrice,
+          discountPercent: priceInfo.discountPercent,
+          hasDiscount: priceInfo.discountPercent > 0,
+        };
+      })
+      .filter((p) => p !== null)
+      .slice(0, 6);
 
     res.status(200).json({
       status: "success",
       data: {
-        data: scoredProducts.slice(0, 6),
+        data: bestSellers,
       },
     });
   }
@@ -986,33 +952,18 @@ export const getDiscountedProducts = catchAsync(
       }
     });
 
-    // Get all products with stock > 0 (or all for admin)
-    const products = await prisma.product.findMany({
-      where: isAdmin ? {} : { stock: { gt: 0 } },
-      include: {
-        _count: {
-          select: { reviews: true },
+    // Products (in stock and not archived for shoppers) and category discounts
+    const [allProducts, categoryDiscountMap] = await Promise.all([
+      prisma.product.findMany({
+        where: isAdmin ? { isArchived: false } : publicVisibility,
+        include: {
+          media: { orderBy: { order: "asc" } },
+          sizes: { orderBy: { size: "asc" } },
         },
-        reviews: {
-          select: { rating: true },
-        },
-      },
-    });
-
-    // Get all categories with discounts
-    const categoriesWithDiscounts = await prisma.category.findMany({
-      where: {
-        discountPercent: { gt: 0 },
-      },
-      select: {
-        name: true,
-        discountPercent: true,
-      },
-    });
-
-    const categoryDiscountMap = new Map(
-      categoriesWithDiscounts.map((cat) => [cat.name, cat.discountPercent || 0])
-    );
+      }),
+      getCategoryDiscountMap(),
+    ]);
+    const products = isAdmin ? allProducts : allProducts.filter(hasStockToShow);
 
     // Merge category discounts with offer discounts
     categoryOfferMap.forEach((discount, categoryName) => {
@@ -1063,20 +1014,8 @@ export const getDiscountedProducts = catchAsync(
             tempProduct,
             categoryDiscountMap
           );
-          const reviewCount = product._count.reviews;
-          const totalRating = product.reviews.reduce(
-            (acc: number, rev: any) => acc + rev.rating,
-            0
-          );
-          const averageRating =
-            reviewCount > 0
-              ? Number((totalRating / reviewCount).toFixed(1))
-              : 0;
-
           return {
             ...product,
-            reviewCount,
-            averageRating,
             originalPrice: priceInfo.originalPrice,
             discountedPrice: priceInfo.discountedPrice,
             discountPercent: effectiveDiscount,
@@ -1091,6 +1030,12 @@ export const getDiscountedProducts = catchAsync(
     discountedProducts.sort(
       (a: any, b: any) => b.discountPercent - a.discountPercent
     );
+
+    // Add rating stats with one grouped query
+    const ratingMap = await getRatingMap(discountedProducts.map((p: any) => p.id));
+    discountedProducts.forEach((p: any) => {
+      Object.assign(p, getRatingStats(ratingMap, p.id));
+    });
 
     res.status(200).json({
       status: "success",

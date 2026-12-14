@@ -3,8 +3,8 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
   directUrl = env("DIRECT_URL")
 }
 
@@ -68,6 +68,10 @@ model Product {
   media           ProductMedia[]
   offerProducts   OfferProduct[]
   sizes           ProductSize[]
+
+  @@index([isArchived, stock])
+  @@index([category])
+  @@index([createdAt])
 }
 
 model ProductMedia {
@@ -79,6 +83,8 @@ model ProductMedia {
   isPrimary Boolean  @default(false)
   order     Int      @default(0)
   createdAt DateTime @default(now())
+
+  @@index([productId])
 }
 
 model Cart {
@@ -97,6 +103,9 @@ model CartItem {
   product   Product @relation(fields: [productId], references: [id])
   quantity  Int
   size      String?
+
+  @@index([cartId])
+  @@index([productId])
 }
 
 model Order {
@@ -114,8 +123,12 @@ model Order {
   customerEmail         String? // For guest orders
   customerName          String? // For guest orders
   estimatedDeliveryDays Int?
-  isArchived             Boolean    @default(false)
+  isArchived            Boolean     @default(false)
   createdAt             DateTime    @default(now())
+
+  @@index([userId])
+  @@index([createdAt])
+  @@index([status])
 }
 
 model OrderItem {
@@ -130,6 +143,9 @@ model OrderItem {
   returned  Boolean @default(false)
   returnId  Int?
   return    Return? @relation(fields: [returnId], references: [id])
+
+  @@index([orderId])
+  @@index([productId])
 }
 
 model Review {
@@ -144,6 +160,9 @@ model Review {
   userId     Int
   user       User     @relation(fields: [userId], references: [id])
   createdAt  DateTime @default(now())
+
+  @@index([productId, isApproved])
+  @@index([userId])
 }
 
 model Offer {
@@ -172,6 +191,7 @@ model OfferProduct {
   createdAt DateTime @default(now())
 
   @@unique([offerId, productId])
+  @@index([productId])
 }
 
 model ProductSize {

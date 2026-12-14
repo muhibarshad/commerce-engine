@@ -10,6 +10,13 @@ router.get("/", productController.getAllProducts);
 router.get("/best-sellers", productController.getBestSellers);
 router.get("/off", productController.getDiscountedProducts);
 router.get("/categories", productController.getCategories);
+// Must come before "/:id", or "archived" is read as a product id
+router.get(
+  "/archived",
+  authController.protect,
+  authController.restrictTo("admin"),
+  productController.getArchivedProducts
+);
 router.use("/:productId/reviews", reviewRouter);
 router.get("/:id", productController.getProduct);
 
@@ -38,7 +45,6 @@ router.delete("/:id", productController.deleteProduct);
 // Archive management routes
 router.patch("/:id/archive", productController.archiveProduct);
 router.patch("/:id/unarchive", productController.unarchiveProduct);
-router.get("/archived", productController.getArchivedProducts);
 
 // Size management routes
 router.get("/:id/sizes", productController.getProductSizes);
