@@ -106,13 +106,14 @@ export const createOffer = catchAsync(
       discountPercent,
       targetType,
       targetId,
-      targetName,
       productIds, // Array of product IDs for multiple products
       startDate,
       endDate,
       isActive,
       showBanner,
     } = req.body;
+    // Reassigned below when a category offer is created without a name
+    let targetName: string | undefined = req.body.targetName;
 
     if (!title || discountPercent === undefined) {
       return next(new AppError("Title and discountPercent are required", 400));

@@ -182,6 +182,16 @@ export const updateEmail = catchAsync(async (req: UserRequest, res: Response, ne
     return next(new AppError("User not found", 404));
   }
 
+  // Accounts created with Google sign-in have no password to check
+  if (!user.password) {
+    return next(
+      new AppError(
+        "This account uses Google sign-in, so its email can't be changed with a password.",
+        400
+      )
+    );
+  }
+
   // Verify password
   const correct = await bcrypt.compare(password, user.password);
   if (!correct) {

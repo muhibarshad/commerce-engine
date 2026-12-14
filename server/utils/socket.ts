@@ -18,7 +18,7 @@ let io: SocketIOServer | null = null;
 export const initializeSocket = (httpServer: HTTPServer) => {
   // Configure CORS for Socket.IO
   // In development, allow localhost on any port, in production use FRONTEND_URL
-  const getCorsOrigin = (): string | string[] | ((origin: string, callback: (err: Error | null, allow?: boolean) => void) => void) => {
+  const getCorsOrigin = (): string | string[] | ((origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) => void) => {
     if (process.env.NODE_ENV === "development") {
       // Use a function to allow localhost on any port in development
       return (origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) => {

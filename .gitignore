@@ -40,3 +40,7 @@ next-env.d.ts
 # IDEs
 .vscode/
 .idea/
+
+# Personal notes and scratch files (never commit secrets)
+new.txt
+*.local.txt

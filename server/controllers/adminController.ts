@@ -490,7 +490,7 @@ export const updateOrder = catchAsync(async (req: UserRequest, res: Response, ne
         where: { id: { in: Array.from(allProductIds) } },
       });
 
-      const productMap = new Map(products.map(p => [p.id, p]));
+      const productMap = new Map<number, any>(products.map((p: any) => [p.id, p]));
 
       // Step 2: Calculate how much stock will be restored per product
       const stockToRestore = new Map<number, number>();
@@ -591,7 +591,7 @@ export const updateOrder = catchAsync(async (req: UserRequest, res: Response, ne
         include: { product: true },
       });
       finalTotalAmount = orderItems.reduce(
-        (sum, item) => sum + item.price * item.quantity,
+        (sum: number, item: any) => sum + item.price * item.quantity,
         0
       );
     }
@@ -1027,7 +1027,7 @@ export const createUserOrder = catchAsync(async (req: UserRequest, res: Response
         where: { id: { in: productIds } },
       });
 
-      const productMap = new Map(products.map(p => [p.id, p]));
+      const productMap = new Map<number, any>(products.map((p: any) => [p.id, p]));
       calculatedTotal = items.reduce((sum: number, item: any) => {
         const product = productMap.get(item.productId);
         const price = item.price || product?.price || 0;

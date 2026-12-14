@@ -163,11 +163,8 @@ async function fetchReviewsData(filters?: any) {
 }
 
 async function fetchCategoriesData(filters?: any) {
-  const categories = await prisma.category.findMany({
-    include: {
-      // Note: Category doesn't have direct relation, we'll need to count products
-    },
-  });
+  // Category has no direct relation to products, so product counts are fetched below
+  const categories = await prisma.category.findMany();
 
   // Get product counts per category
   const products = await prisma.product.findMany({
