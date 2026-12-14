@@ -57,12 +57,18 @@ export const responseCache =
   };
 
 /** Clears the cache after any successful write, so admin edits show at once. */
+const READ_ONLY_POSTS = ["/api/v1/assistant/"];
+
 export const invalidateCacheOnWrite = (
   req: Request,
   res: Response,
   next: NextFunction
 ) => {
   if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") {
+    return next();
+  }
+  // Read-only POSTs that change no catalogue data
+  if (READ_ONLY_POSTS.some((path) => req.originalUrl.startsWith(path))) {
     return next();
   }
   res.on("finish", () => {

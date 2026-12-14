@@ -14,6 +14,7 @@ import { fixOfferSequence } from "../utils/fixSequence.js";
 import {
   getCategoryDiscountMap,
   getRatingMap,
+  calculateDiscountedPrice,
   getRatingStats,
 } from "../utils/productStats.js";
 
@@ -143,37 +144,6 @@ const getOptionalUser = async (req: Request): Promise<any> => {
   }
 };
 
-// Helper to calculate discounted price for a product (using category discount map)
-const calculateDiscountedPrice = (
-  product: any,
-  categoryDiscountMap: Map<string, number>
-): {
-  originalPrice: number;
-  discountedPrice: number;
-  discountPercent: number;
-} => {
-  let discountPercent = product.discountPercent || 0;
-
-  // If product doesn't have discount, check category discount from map
-  if (!discountPercent || discountPercent === 0) {
-    const categoryDiscount = categoryDiscountMap.get(product.category);
-    if (categoryDiscount && categoryDiscount > 0) {
-      discountPercent = categoryDiscount;
-    }
-  }
-
-  const originalPrice = product.price;
-  const discountedPrice =
-    discountPercent > 0
-      ? Number((originalPrice * (1 - discountPercent / 100)).toFixed(2))
-      : originalPrice;
-
-  return {
-    originalPrice,
-    discountedPrice,
-    discountPercent: discountPercent || 0,
-  };
-};
 
 // 4. Product CRUD Operations
 // Fields shoppers and admins may filter and sort product lists by

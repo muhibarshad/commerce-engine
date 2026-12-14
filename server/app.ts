@@ -16,10 +16,15 @@ import reviewRouter from "./routes/reviewRouter.js";
 import adminRouter from "./routes/adminRouter.js";
 import offerRouter from "./routes/offerRouter.js";
 import paymentRouter from "./routes/paymentRouter.js";
+import assistantRouter from "./routes/assistantRouter.js";
 import globalErrorHandler from "./controllers/errorController.js";
 import AppError from "./utils/appError.js";
 
 const app = express();
+
+// Railway (and most hosts) sit behind one proxy; this gives rate limits the
+// visitor's real IP instead of the proxy's
+app.set("trust proxy", 1);
 
 // 1) GLOBAL MIDDLEWARES
 // Implement CORS
@@ -129,6 +134,7 @@ app.use("/api/v1/orders", orderRouter);
 app.use("/api/v1/reviews", reviewRouter);
 app.use("/api/v1/offers", offerRouter);
 app.use("/api/v1/payments", paymentRouter);
+app.use("/api/v1/assistant", assistantRouter);
 import messageRouter from "./routes/messageRouter.js";
 app.use("/api/v1/messages", messageRouter);
 

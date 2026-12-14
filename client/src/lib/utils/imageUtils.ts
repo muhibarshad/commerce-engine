@@ -22,7 +22,6 @@ export const resolveImageUrl = (imagePath: string | null | undefined): string =>
     const normalizedPath = imagePath.startsWith('/') ? imagePath : `/${imagePath}`;
 
     const resolvedUrl = `${cleanBaseUrl}${normalizedPath}`;
-    console.log('resolveImageUrl:', { imagePath, resolvedUrl });
     return resolvedUrl;
 };
 
