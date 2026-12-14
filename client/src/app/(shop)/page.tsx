@@ -28,6 +28,16 @@ if (typeof window !== "undefined") {
   gsap.registerPlugin(ScrollTrigger);
 }
 
+// Loading fallback for lazy sections. Defined outside Home so React doesn't
+// create a new component type (and remount the spinner) on every render.
+function SectionLoader() {
+  return (
+    <div className="flex items-center justify-center py-20">
+      <LoadingSpinner size="default" />
+    </div>
+  );
+}
+
 export default function Home() {
   const categoryRef = useRef<HTMLDivElement>(null);
   const newArrivalsRef = useRef<HTMLDivElement>(null);
@@ -93,13 +103,6 @@ export default function Home() {
       ctx.revert();
     };
   }, []);
-
-  // Loading fallback component
-  const SectionLoader = () => (
-    <div className="flex items-center justify-center py-20">
-      <LoadingSpinner size="default" />
-    </div>
-  );
 
   return (
     <div className="w-full">

@@ -2,7 +2,7 @@
  * Hook for fetching and managing shop products with React Query caching
  */
 
-import { useMemo } from 'react';
+import { useMemo, useRef } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { Product } from '@/types/product';
@@ -78,11 +78,17 @@ export function useShopProducts(
     };
   }, [activeCategory, sortBy, currentSection, showOffOnly]);
 
-  const { data: products = initialProducts || [], isLoading: loading, refetch } = useQuery({
+  // Server-rendered products only match the filters the page first opened with.
+  // Once the shopper changes category, sort or section, fetch fresh data
+  // instead of showing the first list under the new filter.
+  const firstQueryKey = useRef(JSON.stringify(queryKey));
+  const isFirstQuery = JSON.stringify(queryKey) === firstQueryKey.current;
+
+  const { data: products = [], isLoading: loading, refetch } = useQuery({
     queryKey,
     queryFn,
-    staleTime: 5 * 60 * 1000, // 5 minutes
-    initialData: initialProducts, // Use initial data if provided (from SSR)
+    staleTime: 60 * 1000, // 1 minute
+    initialData: isFirstQuery ? initialProducts : undefined,
   });
 
   return {
