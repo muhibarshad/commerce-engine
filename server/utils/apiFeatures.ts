@@ -1,10 +1,21 @@
 export class APIFeatures {
   public prismaQuery: any;
   private queryString: any;
+  private allowedFields?: Set<string>;
 
-  constructor(queryString: any) {
+  /**
+   * @param allowedFields when given, only these fields can be filtered or
+   * sorted on. Other query keys (like includeArchived) are ignored instead of
+   * being passed to Prisma, which rejected them with a server error.
+   */
+  constructor(queryString: any, allowedFields?: string[]) {
     this.queryString = queryString;
     this.prismaQuery = {};
+    this.allowedFields = allowedFields ? new Set(allowedFields) : undefined;
+  }
+
+  private isAllowed(field: string) {
+    return !this.allowedFields || this.allowedFields.has(field);
   }
 
   filter() {
@@ -16,6 +27,7 @@ export class APIFeatures {
     let where: any = {};
     
     Object.keys(queryObj).forEach((key) => {
+      if (!this.isAllowed(key)) return;
       const val = queryObj[key];
       
       if (typeof val === "object" && val !== null) {
@@ -26,8 +38,9 @@ export class APIFeatures {
           where[key][op] = isNaN(numVal) ? val[op] : numVal;
         });
       } else {
-        const numVal = parseFloat(val);
-        where[key] = isNaN(numVal) ? val : numVal;
+        // Only treat whole numeric strings as numbers ("12" yes, "12-pack" no)
+        const isNumeric = typeof val === "string" && /^-?\d+(\.\d+)?$/.test(val.trim());
+        where[key] = isNumeric ? parseFloat(val) : val;
       }
     });
 
@@ -36,13 +49,17 @@ export class APIFeatures {
   }
 
   sort() {
-    if (this.queryString.sort) {
-      const sortBy = this.queryString.sort.split(",").map((el: string) => {
-        const order = el.startsWith("-") ? "desc" : "asc";
-        const field = el.startsWith("-") ? el.substring(1) : el;
-        return { [field]: order };
-      });
-      this.prismaQuery.orderBy = sortBy;
+    if (this.queryString.sort && typeof this.queryString.sort === "string") {
+      const sortBy = this.queryString.sort
+        .split(",")
+        .map((el: string) => {
+          const order = el.startsWith("-") ? "desc" : "asc";
+          const field = el.startsWith("-") ? el.substring(1) : el;
+          return { field, order };
+        })
+        .filter(({ field }: { field: string }) => field && this.isAllowed(field))
+        .map(({ field, order }: { field: string; order: string }) => ({ [field]: order }));
+      this.prismaQuery.orderBy = sortBy.length > 0 ? sortBy : { createdAt: "desc" };
     } else {
       this.prismaQuery.orderBy = { createdAt: "desc" };
     }
@@ -61,8 +78,9 @@ export class APIFeatures {
   }
 
   paginate() {
-    const page = parseInt(this.queryString.page) || 1;
-    const limit = parseInt(this.queryString.limit) || 100;
+    const page = Math.max(parseInt(this.queryString.page) || 1, 1);
+    // Cap page size so one request can't pull the whole catalogue
+    const limit = Math.min(Math.max(parseInt(this.queryString.limit) || 100, 1), 200);
     const skip = (page - 1) * limit;
 
     this.prismaQuery.skip = skip;

@@ -3,6 +3,8 @@ import morgan from "morgan";
 import helmet from "helmet";
 import hpp from "hpp";
 import cors from "cors";
+import compression from "compression";
+import { responseCache, invalidateCacheOnWrite } from "./utils/cache.js";
 import passport from "./utils/passport.js";
 
 import userRouter from "./routes/userRouter.js";
@@ -37,6 +39,12 @@ if (process.env.NODE_ENV === "development") {
   app.use(morgan("dev"));
 }
 
+// Gzip responses (product lists are large JSON and shrink a lot)
+app.use(compression());
+
+// Any successful write clears the public response cache
+app.use(invalidateCacheOnWrite);
+
 // Body parser, reading data from body into req.body
 // Increased limit to handle image uploads (base64 encoded images can be large)
 app.use(express.json({ limit: "50mb" }));
@@ -50,8 +58,8 @@ app.use(
   })
 );
 
-// Serving static files
-app.use(express.static("public"));
+// Serving static files (uploaded images rarely change, so let browsers cache them)
+app.use(express.static("public", { maxAge: "7d" }));
 
 // Initialize Passport middleware
 app.use(passport.initialize());
@@ -63,6 +71,24 @@ app.use((req, res, next) => {
 });
 
 // 3) ROUTES
+// Short cache for public, read-only data that every page load asks for.
+// Logged-in requests (with an Authorization header) are never cached.
+const publicCache = responseCache(60);
+[
+  "/api/v1/settings/app-name",
+  "/api/v1/settings/app-logo",
+  "/api/v1/settings/app-icon",
+  "/api/v1/settings/allow-guest-checkout",
+  "/api/v1/settings/hero-text",
+  "/api/v1/settings/hero-description",
+  "/api/v1/settings/heading-lines",
+  "/api/v1/policies",
+  "/api/v1/themes/active",
+  "/api/v1/categories",
+  "/api/v1/products",
+  "/api/v1/reviews/homepage",
+  "/api/v1/offers/active",
+].forEach((path) => app.use(path, publicCache));
 // Public settings route (for app name and logo)
 import * as settingsController from "./controllers/settingsController.js";
 app.get("/api/v1/settings/app-name", settingsController.getAppName);

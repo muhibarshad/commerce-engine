@@ -23,25 +23,11 @@ export default function NewArrivals() {
     useEffect(() => {
         const fetchProducts = async () => {
             try {
-                // Fetch newest products sorted by ID (descending) - newest first
+                // Newest products first
                 const data = await productService.getAllProducts('?sort=-id&limit=10');
-                // Ensure we have at least 3 products, but show up to 10
-                if (data.length > 0) {
-                    setProducts(data.slice(0, 10));
-                } else {
-                    // Fallback: if no products, try getting any products
-                    const allData = await productService.getAllProducts('?sort=-id');
-                    setProducts(allData.slice(0, 10));
-                }
+                setProducts(data.slice(0, 10));
             } catch (error) {
                 console.error('Failed to fetch new arrivals:', error);
-                // Try fallback fetch without sort
-                try {
-                    const fallbackData = await productService.getAllProducts('?limit=10');
-                    setProducts(fallbackData.slice(0, 10));
-                } catch (fallbackError) {
-                    console.error('Fallback fetch also failed:', fallbackError);
-                }
             } finally {
                 setLoading(false);
             }

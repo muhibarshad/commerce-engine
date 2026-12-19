@@ -172,7 +172,7 @@ export const guestCheckout = catchAsync(async (req: Request, res: Response, next
 
   // 1. Validate all products exist and calculate total
   let totalAmount = 0;
-  const validatedItems = [];
+  const validatedItems: any[] = [];
 
   for (const item of items) {
     const { productId, quantity, size, price } = item;

@@ -504,7 +504,8 @@ export default function BannerBuilder({ banner, onSave, onCancel, saving = false
                             type="color"
                             value={config.gradientColors?.[0] || '#3B82F6'}
                             onChange={(e) => {
-                              const colors = config.gradientColors || ['#3B82F6', '#8B5CF6'];
+                              // Copy so React sees a new array and re-renders the preview
+                              const colors = [...(config.gradientColors || ['#3B82F6', '#8B5CF6'])];
                               colors[0] = e.target.value;
                               updateConfig('gradientColors', colors);
                             }}
@@ -519,7 +520,8 @@ export default function BannerBuilder({ banner, onSave, onCancel, saving = false
                             type="color"
                             value={config.gradientColors?.[1] || '#8B5CF6'}
                             onChange={(e) => {
-                              const colors = config.gradientColors || ['#3B82F6', '#8B5CF6'];
+                              // Copy so React sees a new array and re-renders the preview
+                              const colors = [...(config.gradientColors || ['#3B82F6', '#8B5CF6'])];
                               colors[1] = e.target.value;
                               updateConfig('gradientColors', colors);
                             }}

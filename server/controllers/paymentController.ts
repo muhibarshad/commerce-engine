@@ -12,7 +12,8 @@ const getStripe = (): Stripe | null => {
     return null;
   }
   return new Stripe(stripeKey, {
-    apiVersion: "2024-12-18.acacia",
+    // Keep the API version the integration was built against
+    apiVersion: "2024-12-18.acacia" as Stripe.LatestApiVersion,
     typescript: true,
   });
 };
@@ -48,7 +49,7 @@ export const getPaymentMethod = catchAsync(
     const paymentMethod = await prisma.paymentMethod.findFirst({
       where: {
         id: paymentMethodId,
-        userId: req.user!.id,
+        userId: req.user!.id!,
       },
     });
 
@@ -101,7 +102,7 @@ export const createPaymentMethod = catchAsync(
             email: req.user!.email,
             name: req.user!.name,
             metadata: {
-              userId: req.user!.id.toString(),
+              userId: req.user!.id!.toString(),
             },
           });
           customerId = customer.id;
@@ -122,14 +123,14 @@ export const createPaymentMethod = catchAsync(
         // If setting as default, unset other defaults
         if (isDefault) {
           await prisma.paymentMethod.updateMany({
-            where: { userId: req.user!.id, isDefault: true },
+            where: { userId: req.user!.id!, isDefault: true },
             data: { isDefault: false },
           });
         }
 
         const paymentMethod = await prisma.paymentMethod.create({
           data: {
-            userId: req.user!.id,
+            userId: req.user!.id!,
             type: "visa",
             provider: "stripe",
             last4: stripePaymentMethod.card?.last4 || "",
@@ -160,14 +161,14 @@ export const createPaymentMethod = catchAsync(
 
       if (isDefault) {
         await prisma.paymentMethod.updateMany({
-          where: { userId: req.user!.id, isDefault: true },
+          where: { userId: req.user!.id!, isDefault: true },
           data: { isDefault: false },
         });
       }
 
       const paymentMethod = await prisma.paymentMethod.create({
         data: {
-          userId: req.user!.id,
+          userId: req.user!.id!,
           type: type === "jazzcash" ? "jazzcash" : "easypaisa",
           provider: type === "jazzcash" ? "jazzcash" : "easypaisa",
           phoneNumber,
@@ -199,7 +200,7 @@ export const updatePaymentMethod = catchAsync(
     const paymentMethod = await prisma.paymentMethod.findFirst({
       where: {
         id: paymentMethodId,
-        userId: req.user!.id,
+        userId: req.user!.id!,
       },
     });
 
@@ -211,7 +212,7 @@ export const updatePaymentMethod = catchAsync(
     if (isDefault) {
       await prisma.paymentMethod.updateMany({
         where: {
-          userId: req.user!.id,
+          userId: req.user!.id!,
           isDefault: true,
           id: { not: paymentMethodId },
         },
@@ -248,7 +249,7 @@ export const deletePaymentMethod = catchAsync(
     const paymentMethod = await prisma.paymentMethod.findFirst({
       where: {
         id: paymentMethodId,
-        userId: req.user!.id,
+        userId: req.user!.id!,
       },
     });
 
@@ -309,7 +310,7 @@ export const createPaymentIntent = catchAsync(
           email: req.user!.email,
           name: req.user!.name,
           metadata: {
-            userId: req.user!.id.toString(),
+            userId: req.user!.id!.toString(),
           },
         });
         customerId = customer.id;

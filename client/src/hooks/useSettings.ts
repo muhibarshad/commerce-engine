@@ -57,14 +57,29 @@ export const useSettings = () => {
   return { settings, loading, error, refetch: fetchSettings };
 };
 
+// Header and Footer both need the app name and logo. Share one request
+// between them instead of fetching each value twice on every page load.
+let appNameRequest: Promise<string> | null = null;
+let appLogoRequest: Promise<string | null> | null = null;
+
+const loadAppName = (force = false) => {
+  if (force || !appNameRequest) appNameRequest = getAppName();
+  return appNameRequest;
+};
+
+const loadAppLogo = (force = false) => {
+  if (force || !appLogoRequest) appLogoRequest = getAppLogo();
+  return appLogoRequest;
+};
+
 export const useAppName = () => {
   const [appName, setAppName] = useState<string>("ShirtStore");
   const [loading, setLoading] = useState(true);
 
-  const fetchAppName = useCallback(async () => {
+  const fetchAppName = useCallback(async (force = false) => {
     try {
       setLoading(true);
-      const name = await getAppName();
+      const name = await loadAppName(force);
       setAppName(name);
     } catch (error) {
       console.error("Failed to fetch app name:", error);
@@ -79,7 +94,7 @@ export const useAppName = () => {
 
     // Listen for app name update events
     const handleUpdate = () => {
-      fetchAppName();
+      fetchAppName(true);
     };
 
     window.addEventListener(APP_NAME_UPDATED_EVENT, handleUpdate);
@@ -95,11 +110,10 @@ export const useAppLogo = () => {
   const [appLogo, setAppLogo] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const fetchAppLogo = useCallback(async () => {
+  const fetchAppLogo = useCallback(async (force = false) => {
     try {
       setLoading(true);
-      const logo = await getAppLogo();
-      console.log("useAppLogo: Fetched logo:", logo);
+      const logo = await loadAppLogo(force);
       setAppLogo(logo);
     } catch (error) {
       console.error("Failed to fetch app logo:", error);
@@ -114,7 +128,7 @@ export const useAppLogo = () => {
 
     // Listen for app logo update events
     const handleUpdate = () => {
-      fetchAppLogo();
+      fetchAppLogo(true);
     };
 
     window.addEventListener(APP_LOGO_UPDATED_EVENT, handleUpdate);
