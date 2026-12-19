@@ -11,3 +11,4 @@ export { ThemeToggle } from './ThemeToggle';
 export { ChatWidget } from './ChatWidget';
 
 
+export { ShoppingAssistant } from './ShoppingAssistant';

@@ -50,3 +50,33 @@ export const getCategoryDiscountMap = async (): Promise<Map<string, number>> => 
   });
   return new Map(categories.map((c) => [c.name, c.discountPercent || 0]));
 };
+
+/**
+ * Price after the product's own discount, or its category's discount when
+ * the product has none. Shared by the product endpoints and the assistant.
+ */
+export const calculateDiscountedPrice = (
+  product: { price: number; category: string; discountPercent?: number | null },
+  categoryDiscountMap: Map<string, number>
+): {
+  originalPrice: number;
+  discountedPrice: number;
+  discountPercent: number;
+} => {
+  let discountPercent = product.discountPercent || 0;
+
+  if (!discountPercent) {
+    const categoryDiscount = categoryDiscountMap.get(product.category);
+    if (categoryDiscount && categoryDiscount > 0) {
+      discountPercent = categoryDiscount;
+    }
+  }
+
+  const originalPrice = product.price;
+  const discountedPrice =
+    discountPercent > 0
+      ? Number((originalPrice * (1 - discountPercent / 100)).toFixed(2))
+      : originalPrice;
+
+  return { originalPrice, discountedPrice, discountPercent: discountPercent || 0 };
+};
