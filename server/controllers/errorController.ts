@@ -58,7 +58,10 @@ export default (err: any, req: Request, res: Response, next: NextFunction) => {
 
   if (process.env.NODE_ENV === "development") {
     sendErrorDev(err, res);
-  } else if (process.env.NODE_ENV === "production") {
+  } else {
+    // Any other environment (production, test, or NODE_ENV not set) gets the
+    // safe production reply. Before, only "production" sent a reply at all,
+    // so every error left the request hanging when NODE_ENV was anything else.
     let error = { ...err };
     error.message = err.message;
 

@@ -358,6 +358,34 @@ export const protect = catchAsync(
   }
 );
 
+/**
+ * Like protect, but never blocks: if a valid Bearer token is sent, req.user is
+ * set; otherwise the request carries on as a guest. Used on public routes that
+ * show admins a little more (for example pending reviews).
+ */
+export const optionalAuth = async (
+  req: UserRequest,
+  _res: Response,
+  next: NextFunction
+) => {
+  const header = req.headers.authorization;
+  if (!header || !header.startsWith("Bearer ")) return next();
+  try {
+    const decoded: any = await (promisify(jwt.verify) as any)(
+      header.split(" ")[1],
+      process.env.JWT_SECRET!
+    );
+    const user = await prisma.user.findUnique({
+      where: { id: decoded.id },
+      select: { id: true, name: true, email: true, role: true },
+    });
+    if (user) req.user = user;
+  } catch {
+    // Bad or expired token: treat as a guest on public routes.
+  }
+  next();
+};
+
 export const restrictTo = (...roles: string[]) => {
   return (req: UserRequest, res: Response, next: NextFunction) => {
     // Debug logging in development

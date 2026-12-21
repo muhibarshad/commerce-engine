@@ -91,9 +91,22 @@ export const initializeSocket = (httpServer: HTTPServer) => {
     console.log(`Socket connected: ${socket.id} for user ${userId}`);
 
     // Join conversation room
-    socket.on("join-conversation", (conversationId: number) => {
-      socket.join(`conversation-${conversationId}`);
-      console.log(`User ${userId} joined conversation ${conversationId}`);
+    socket.on("join-conversation", async (conversationId: number) => {
+      const id = Number(conversationId);
+      if (!Number.isInteger(id)) return;
+      // Only people in the conversation (or admins) get its live messages
+      try {
+        const allowed =
+          user.role === "admin" ||
+          (await prisma.conversationParticipant.findUnique({
+            where: { conversationId_userId: { conversationId: id, userId } },
+            select: { id: true },
+          })) !== null;
+        if (!allowed) return;
+        socket.join(`conversation-${id}`);
+      } catch (error) {
+        console.error("join-conversation failed:", error);
+      }
     });
 
     // Leave conversation room

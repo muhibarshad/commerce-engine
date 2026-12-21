@@ -21,7 +21,8 @@
     "seed:policies": "tsx scripts/seedPolicies.ts",
     "migrate:supabase": "tsx scripts/migrateToSupabase.ts",
     "cleanup:media": "tsx scripts/cleanupLocalMedia.ts",
-    "migrate:banner-config": "tsx scripts/applyBannerConfigMigration.ts"
+    "migrate:banner-config": "tsx scripts/applyBannerConfigMigration.ts",
+    "test": "node --import tsx --test tests/*.test.ts"
   },
   "author": "",
   "license": "ISC",

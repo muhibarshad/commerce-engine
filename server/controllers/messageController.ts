@@ -38,6 +38,55 @@ const upload = multer({
   },
 });
 
+/**
+ * A user may open a conversation only if they take part in it. Admins can
+ * open any conversation (they manage support from the dashboard).
+ */
+export const canAccessConversation = async (
+  conversationId: number,
+  user: { id: number; role: string }
+): Promise<boolean> => {
+  if (user.role === "admin") return true;
+  const participant = await prisma.conversationParticipant.findUnique({
+    where: { conversationId_userId: { conversationId, userId: user.id } },
+    select: { id: true },
+  });
+  return participant !== null;
+};
+
+export const requireConversationAccess = catchAsync(
+  async (req: UserRequest, res: Response, next: NextFunction) => {
+    const conversationId = parseInt(req.params.id);
+    if (!Number.isInteger(conversationId)) {
+      return next(new AppError("Invalid conversation ID", 400));
+    }
+    const allowed = await canAccessConversation(conversationId, {
+      id: req.user!.id!,
+      role: req.user!.role ?? "",
+    });
+    // 404 rather than 403, so ticket numbers can't be probed
+    if (!allowed) return next(new AppError("Conversation not found", 404));
+    next();
+  }
+);
+
+/**
+ * After someone sends a message, everyone else in the conversation has
+ * something unread; the sender has read up to now.
+ */
+const markUnreadForOthers = async (conversationId: number, senderId: number) => {
+  await prisma.$transaction([
+    prisma.conversationParticipant.updateMany({
+      where: { conversationId, userId: { not: senderId } },
+      data: { isRead: false },
+    }),
+    prisma.conversationParticipant.updateMany({
+      where: { conversationId, userId: senderId },
+      data: { isRead: true, lastReadAt: new Date() },
+    }),
+  ]);
+};
+
 export const uploadMessageAttachments = upload.array("attachments", 10);
 
 // Process message attachments
@@ -502,17 +551,8 @@ export const sendMessage = catchAsync(
       data: { lastMessageAt: new Date() },
     });
 
-    // Mark message as read for sender
-    await prisma.conversationParticipant.updateMany({
-      where: {
-        conversationId: parseInt(id),
-        userId: req.user!.id!,
-      },
-      data: {
-        isRead: true,
-        lastReadAt: new Date(),
-      },
-    });
+    // The customer now has an unread reply
+    await markUnreadForOthers(parseInt(id), req.user!.id!);
 
     // Emit new message event to conversation room
     emitToConversation(parseInt(id), "new-message", { message });
@@ -780,11 +820,10 @@ export const createSupportConversation = catchAsync(
       const existingConversation = await prisma.conversation.findFirst({
         where: {
           type: "support",
-          participants: {
-            some: {
-              userId: currentUserId,
-            },
-          },
+          AND: [
+            { participants: { some: { userId: currentUserId } } },
+            { participants: { some: { userId: parseInt(userId) } } },
+          ],
         },
         include: {
           participants: true,
@@ -990,23 +1029,23 @@ export const sendCustomerMessage = catchAsync(
       },
     });
 
-    await prisma.conversation.update({
+    // A customer writing into a closed ticket reopens it, so support sees it
+    // in the open list again.
+    const reopened = conversation.status !== "open";
+    const updatedConversation = await prisma.conversation.update({
       where: { id: parseInt(id) },
-      data: { lastMessageAt: new Date() },
+      data: { lastMessageAt: new Date(), ...(reopened ? { status: "open" } : {}) },
     });
 
-    await prisma.conversationParticipant.updateMany({
-      where: {
-        conversationId: parseInt(id),
-        userId: req.user!.id!,
-      },
-      data: {
-        isRead: true,
-        lastReadAt: new Date(),
-      },
-    });
+    // Support now has an unread message
+    await markUnreadForOthers(parseInt(id), req.user!.id!);
 
     emitToConversation(parseInt(id), "new-message", { message });
+    if (reopened) {
+      emitToConversation(parseInt(id), "conversation-updated", {
+        conversation: { ...conversation, ...updatedConversation },
+      });
+    }
 
     res.status(201).json({
       status: "success",
