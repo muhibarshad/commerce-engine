@@ -10,9 +10,10 @@ export const reviewServiceServer = {
    * Get reviews for a specific product (server-side)
    */
   async getProductReviews(productId: number | string): Promise<Review[]> {
+    // Always fresh, so a new review shows on the product page straight away.
+    // The API keeps its own short cache that is cleared on every write.
     const data = await serverApiFetch(`/products/${productId}/reviews`, {
-      cache: 'force-cache',
-      next: { revalidate: 60 }, // Revalidate every minute
+      cache: 'no-store',
     });
     return data.data.data;
   },

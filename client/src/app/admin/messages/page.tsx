@@ -170,7 +170,10 @@ export default function MessagesPage() {
 
     const handleNewMessage = (data: { message: Message }) => {
       if (selectedConversation && data.message.conversationId === selectedConversation.id) {
-        setMessages((prev) => [...prev, data.message]);
+        // The sender also reloads after sending, so skip a message we already have
+        setMessages((prev) =>
+          prev.some((m) => m.id === data.message.id) ? prev : [...prev, data.message]
+        );
         markMessagesAsRead(selectedConversation.id).catch(console.error);
       }
       loadConversations();

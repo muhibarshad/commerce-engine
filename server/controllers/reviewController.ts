@@ -5,46 +5,108 @@ import catchAsync from "../utils/catchAsync.js";
 import { UserRequest } from "../types.js";
 import AppError from "../utils/appError.js";
 
+// Reviewer details that are safe to show to everyone (no email).
+const publicUserSelect = { id: true, name: true, role: true } as const;
+const adminUserSelect = { id: true, name: true, role: true, email: true } as const;
+
+export const MAX_REVIEW_TEXT = 2000;
+export const MAX_REVIEW_IMAGES = 3;
+export const MAX_REVIEW_VIDEOS = 1;
+
+/**
+ * Checks and cleans the fields a shopper may set on a review.
+ * Returns either the clean data or an error message.
+ * `partial` is for updates, where every field is optional.
+ */
+export const validateReviewInput = (
+  body: any,
+  { partial = false }: { partial?: boolean } = {}
+):
+  | { ok: true; data: { rating?: number; text?: string; images?: string[]; videos?: string[] } }
+  | { ok: false; error: string } => {
+  const data: { rating?: number; text?: string; images?: string[]; videos?: string[] } = {};
+  const b = body || {};
+
+  if (b.rating !== undefined || !partial) {
+    const rating = Number(b.rating);
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+      return { ok: false, error: "Rating must be a whole number from 1 to 5" };
+    }
+    data.rating = rating;
+  }
+
+  if (b.text !== undefined || !partial) {
+    if (typeof b.text !== "string" || b.text.trim().length === 0) {
+      return { ok: false, error: "Please write a few words for your review" };
+    }
+    const text = b.text.trim();
+    if (text.length > MAX_REVIEW_TEXT) {
+      return { ok: false, error: `Reviews can be at most ${MAX_REVIEW_TEXT} characters` };
+    }
+    data.text = text;
+  }
+
+  for (const [field, max] of [
+    ["images", MAX_REVIEW_IMAGES],
+    ["videos", MAX_REVIEW_VIDEOS],
+  ] as const) {
+    if (b[field] === undefined) continue;
+    if (!Array.isArray(b[field]) || b[field].some((x: unknown) => typeof x !== "string")) {
+      return { ok: false, error: `${field} must be a list` };
+    }
+    if (b[field].length > max) {
+      return { ok: false, error: `At most ${max} ${field} per review` };
+    }
+    data[field] = b[field] as string[];
+  }
+
+  return { ok: true, data };
+};
+
 // 1. Create Review
+// Builds the review only from fields a shopper may set. The author is always
+// the logged-in user, so nobody can post a review in someone else's name, and
+// approval is decided by the server, not the request.
 export const setProductUserIds = (
   req: UserRequest,
   res: Response,
   next: NextFunction
 ) => {
-  // Set productId from params (if nested route) or body, prioritizing params
-  if (!req.body.productId && req.params.productId) {
-    req.body.productId = parseInt(req.params.productId);
+  const productId = parseInt(req.params.productId ?? req.body?.productId);
+  if (!Number.isInteger(productId) || productId <= 0) {
+    return next(new AppError("Product ID is required", 400));
   }
-  // Ensure productId is a number if it exists
-  if (req.body.productId) {
-    req.body.productId = parseInt(req.body.productId);
-  }
-  // Set userId from authenticated user
-  if (!req.body.userId && req.user) {
-    req.body.userId = req.user.id;
-  }
-  // Set isApproved to true by default when user creates a review
-  if (req.body.isApproved === undefined || req.body.isApproved === null) {
-    req.body.isApproved = true;
-  }
+
+  const result = validateReviewInput(req.body);
+  if (!result.ok) return next(new AppError(result.error, 400));
+
+  req.body = {
+    ...result.data,
+    productId,
+    userId: req.user!.id,
+    // Reviews go live straight away; admins can hide one from the dashboard.
+    isApproved: true,
+  };
   next();
 };
 
-// Check for duplicate review (user can only review a product once)
+// Check the product exists and that this user hasn't reviewed it already
 export const checkDuplicateReview = catchAsync(
   async (req: UserRequest, res: Response, next: NextFunction) => {
-    const productId = req.body.productId || parseInt(req.params.productId);
-    const userId = req.body.userId || req.user!.id;
+    const { productId } = req.body;
+    const userId = req.user!.id;
 
-    if (!productId || !userId) {
-      return next(new AppError("Product ID and User ID are required", 400));
+    const product = await prisma.product.findUnique({
+      where: { id: productId },
+      select: { id: true },
+    });
+    if (!product) {
+      return next(new AppError("Product not found", 404));
     }
 
     const existingReview = await prisma.review.findFirst({
-      where: {
-        productId: parseInt(productId),
-        userId: userId,
-      },
+      where: { productId, userId },
+      select: { id: true },
     });
 
     if (existingReview) {
@@ -60,54 +122,65 @@ export const checkDuplicateReview = catchAsync(
   }
 );
 
-export const createReview = factory.createOne(prisma.review);
+export const createReview = catchAsync(
+  async (req: UserRequest, res: Response, next: NextFunction) => {
+    const doc = await prisma.review.create({
+      data: req.body,
+      include: {
+        user: { select: publicUserSelect },
+        product: { select: { id: true, name: true } },
+      },
+    });
+
+    res.status(201).json({
+      status: "success",
+      requestedAt: (req as any).requestTime,
+      data: { data: doc },
+    });
+  }
+);
 
 // 2. Get All Reviews
 export const getAllReviews = catchAsync(
   async (req: UserRequest, res: Response, next: NextFunction) => {
-    let filter: any = {};
-    const hasProductId = req.params.productId;
-    if (hasProductId) filter.productId = parseInt(req.params.productId);
+    const filter: any = {};
+    const isAdmin = req.user?.role === "admin";
+    const productId = req.params.productId
+      ? parseInt(req.params.productId)
+      : undefined;
+    if (productId !== undefined) {
+      if (!Number.isInteger(productId)) {
+        return next(new AppError("Invalid product ID", 400));
+      }
+      filter.productId = productId;
+    }
 
-    // If user is authenticated, optionally filter by userId via query param
+    // Only admins may filter by another user
     if (req.query.userId && req.user) {
       const requestedUserId = parseInt(req.query.userId as string);
-      // Users can only see their own reviews unless they're admin
-      if (requestedUserId === req.user.id || req.user.role === "admin") {
+      if (requestedUserId === req.user.id || isAdmin) {
         filter.userId = requestedUserId;
       }
     }
 
-    // Filter by approval status:
-    // - Product pages: Show ALL reviews (approved and unapproved) - don't filter
-    // - Carousel/General: Only show approved reviews
-    // - Admin panel: Show ALL reviews when includePending=true or includeUnapproved=true
+    // Hidden (unapproved) reviews are only listed for admins who ask for them.
+    // Everyone else sees approved reviews, which is also what the star
+    // average and review count are built from.
     const includeUnapproved =
-      req.query.includeUnapproved === "true" ||
-      req.query.includePending === "true";
+      isAdmin &&
+      (req.query.includeUnapproved === "true" ||
+        req.query.includePending === "true");
 
-    // FORCE filter by isApproved AND rating > 4 for carousel/stories (public display)
-    // Only show approved reviews with rating > 4 unless:
-    // 1. Fetching for a specific product (show all on product page)
-    // 2. Admin panel explicitly requests all reviews with includePending flag
-    if (!hasProductId && !includeUnapproved) {
-      // This is carousel/stories - MUST only show approved reviews with rating > 4
+    if (!includeUnapproved) {
       filter.isApproved = true;
-      filter.rating = { gt: 4 }; // Rating greater than 4 (so only 5-star reviews)
+      // The site-wide list (no product) is the 5-star carousel
+      if (productId === undefined) filter.rating = { gt: 4 };
     }
-    // If hasProductId OR includeUnapproved is true, we don't set isApproved/rating filter (show all)
 
     const reviews = await prisma.review.findMany({
       where: filter,
       include: {
-        user: {
-          select: {
-            id: true,
-            name: true,
-            role: true,
-            email: true,
-          },
-        },
+        user: { select: isAdmin ? adminUserSelect : publicUserSelect },
         product: {
           select: {
             id: true,
@@ -136,14 +209,7 @@ export const getMyReviews = catchAsync(
     const reviews = await prisma.review.findMany({
       where: { userId: req.user!.id },
       include: {
-        user: {
-          select: {
-            id: true,
-            name: true,
-            role: true,
-            email: true,
-          },
-        },
+        user: { select: publicUserSelect },
         product: {
           select: {
             id: true,
@@ -183,14 +249,7 @@ export const getHomepageReviews = catchAsync(
         },
       },
       include: {
-        user: {
-          select: {
-            id: true,
-            name: true,
-            role: true,
-            email: true,
-          },
-        },
+        user: { select: publicUserSelect },
         product: {
           select: {
             id: true,
@@ -217,8 +276,8 @@ export const getHomepageReviews = catchAsync(
 
 // 3. Get Single Review
 export const getReview = factory.getOne(prisma.review, {
-  user: true,
-  product: true,
+  user: { select: publicUserSelect },
+  product: { select: { id: true, name: true } },
 });
 
 // 4. Check Review Ownership (users can only edit/delete their own reviews, admins can edit/delete any)
@@ -260,24 +319,20 @@ export const updateReview = catchAsync(
       return next(new AppError("Invalid ID format", 400));
     }
 
-    // Remove productId and userId from body to prevent changing them
-    const { productId, userId, ...updateData } = req.body;
-
-    // Parse numeric fields
-    if (updateData.rating) updateData.rating = parseInt(updateData.rating);
+    // Only the review's own content can change here. Author, product and
+    // approval are not editable (admins approve through /:id/status).
+    const result = validateReviewInput(req.body, { partial: true });
+    if (!result.ok) return next(new AppError(result.error, 400));
+    const updateData = result.data;
+    if (Object.keys(updateData).length === 0) {
+      return next(new AppError("Nothing to update", 400));
+    }
 
     const doc = await prisma.review.update({
       where: { id },
       data: updateData,
       include: {
-        user: {
-          select: {
-            id: true,
-            name: true,
-            role: true,
-            email: true,
-          },
-        },
+        user: { select: publicUserSelect },
         product: {
           select: {
             id: true,

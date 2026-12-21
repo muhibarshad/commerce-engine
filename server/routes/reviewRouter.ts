@@ -6,7 +6,9 @@ import { processReviewMedia } from "../utils/processReviewMedia.js";
 const router = express.Router({ mergeParams: true });
 
 // PUBLIC ROUTES
-router.get("/", reviewController.getAllReviews);
+// optionalAuth lets admins see hidden reviews and reviewer emails here;
+// everyone else gets approved reviews without emails.
+router.get("/", authController.optionalAuth, reviewController.getAllReviews);
 router.get("/homepage", reviewController.getHomepageReviews);
 
 // Get current user's reviews (protected, must come before /:id route)

@@ -34,7 +34,7 @@ export const productServiceServer = {
   async getProduct(id: number | string) {
     const data = await serverApiFetch(`/products/${id}`, {
       cache: 'force-cache',
-      next: { revalidate: 300 }, // Revalidate every 5 minutes
+      next: { revalidate: 60 }, // Revalidate every minute, so star counts follow new reviews
     });
     return data.data.data as Product;
   },
